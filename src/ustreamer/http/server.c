@@ -976,7 +976,11 @@ static void _http_send_snapshot(us_server_s *server) {
 				const uint h = captured_meta.height ? captured_meta.height : server->stream->cap->height;
 				if (blank == NULL && w > 0 && h > 0) {
 					blank = us_blank_init();
-					us_blank_draw(blank, msg, w, h);
+					const bool flip_vertical = (
+						server->stream->cap->ctl.flip_vertical.mode == CTL_MODE_VALUE
+						&& server->stream->cap->ctl.flip_vertical.value == 1
+					);
+					us_blank_draw(blank, msg, w, h, flip_vertical);
 				}
 				frame = (blank != NULL) ? blank->jpeg : server->stream->run->blank->jpeg;
 			}

@@ -132,7 +132,11 @@ us_stream_s *us_stream_init(us_capture_s *cap, us_encoder_s *enc) {
 
 void us_stream_update_blank(us_stream_s *stream, const us_capture_s *cap) {
 	us_stream_runtime_s *const run = stream->run;
-	us_blank_draw(run->blank, "< NO LIVE VIDEO >", cap->width, cap->height);
+	const bool flip_vertical = (
+		cap->ctl.flip_vertical.mode == CTL_MODE_VALUE
+		&& cap->ctl.flip_vertical.value == 1
+	);
+	us_blank_draw(run->blank, "< NO LIVE VIDEO >", cap->width, cap->height, flip_vertical);
 	us_fpsi_frame_to_meta(run->blank->raw, &run->notify_meta); // Initial "unchanged" meta
 	_stream_update_captured_fpsi(stream, run->blank->raw, false);
 }
@@ -678,7 +682,11 @@ static int _stream_init_loop(us_stream_s *stream) {
 					width = stream->cap->width;
 					height = stream->cap->height;
 				}
-				us_blank_draw(run->blank, blank_reason, width, height);
+				const bool flip_vertical = (
+					stream->cap->ctl.flip_vertical.mode == CTL_MODE_VALUE
+					&& stream->cap->ctl.flip_vertical.value == 1
+				);
+				us_blank_draw(run->blank, blank_reason, width, height, flip_vertical);
 
 				_stream_update_captured_fpsi(stream, run->blank->raw, false);
 				_stream_expose_jpeg(stream, run->blank->jpeg);
