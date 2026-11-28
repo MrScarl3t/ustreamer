@@ -226,8 +226,12 @@ void us_stream_loop(us_stream_s *stream) {
 			// Every buffer is still grabbed and returned each pass, so V4L2 never starves, select() in
 			// grab keeps getting frames, and the first frame after a client connects is at most ~100 ms away.
 			const bool idle = (stream->slowdown && !_stream_has_any_clients_cached(stream));
+			// The has_clients flags of the memsinks (--sink, --raw-sink, --h264-sink) are refreshed only by the workers,
+			// so with a sink configured every frame must keep reaching them or a sink client would wait up to ~1 s.
+			// HTTP clients and snapshots set their (atomic) flags straight from the server thread.
+			const bool thin = (idle && stream->jpeg_sink == NULL && stream->raw_sink == NULL && stream->h264_sink == NULL);
 			bool pass_frame = true;
-			if (idle) {
+			if (thin) {
 				slowdown_count = (slowdown_count + 1) % 10;
 				pass_frame = (slowdown_count == 0);
 			} else {
