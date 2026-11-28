@@ -220,24 +220,47 @@ void us_stream_loop(us_stream_s *stream) {
 				default: goto close; // Any error
 			}
 
-			_stream_update_captured_fpsi(stream, &hw->raw, true);
+			// --slowdown with nobody watching: hand only every 10th frame to the workers (about 1 FPS at
+			// the 100 ms pace below). A dropped frame has refs == 0, nothing else holds it, so it goes
+			// straight back to V4L2 with the same QBUF the releaser would do (DQBUF -> QBUF, same mutex).
+			// Every buffer is still grabbed and returned each pass, so V4L2 never starves, select() in
+			// grab keeps getting frames, and the first frame after a client connects is at most ~100 ms away.
+			const bool idle = (stream->slowdown && !_stream_has_any_clients_cached(stream));
+			bool pass_frame = true;
+			if (idle) {
+				slowdown_count = (slowdown_count + 1) % 10;
+				pass_frame = (slowdown_count == 0);
+			} else {
+				slowdown_count = 0;
+			}
 
-#			ifdef WITH_GPIO
-			us_gpio_set_stream_online(true);
-#			endif
+			if (pass_frame) {
+				_stream_update_captured_fpsi(stream, &hw->raw, true);
 
-#			define QUEUE_HW(x_ctx) if (x_ctx != NULL) { \
-					us_capture_hwbuf_incref(hw); \
-					us_queue_put(x_ctx->q, hw, 0); \
+#				ifdef WITH_GPIO
+				us_gpio_set_stream_online(true);
+#				endif
+
+#				define QUEUE_HW(x_ctx) if (x_ctx != NULL) { \
+						us_capture_hwbuf_incref(hw); \
+						us_queue_put(x_ctx->q, hw, 0); \
+					}
+				QUEUE_HW(jpeg_ctx);
+				QUEUE_HW(raw_ctx);
+				QUEUE_HW(h264_ctx);
+#				ifdef WITH_V4P
+				QUEUE_HW(drm_ctx);
+#				endif
+#				undef QUEUE_HW
+				us_queue_put(releasers[hw->buf.index].q, hw, 0); // Plan to release
+			} else {
+				US_MUTEX_LOCK(release_mutex);
+				const int released = us_capture_hwbuf_release(cap, hw);
+				US_MUTEX_UNLOCK(release_mutex);
+				if (released < 0) {
+					goto close;
 				}
-			QUEUE_HW(jpeg_ctx);
-			QUEUE_HW(raw_ctx);
-			QUEUE_HW(h264_ctx);
-#			ifdef WITH_V4P
-			QUEUE_HW(drm_ctx);
-#			endif
-#			undef QUEUE_HW
-			us_queue_put(releasers[hw->buf.index].q, hw, 0); // Plan to release
+			}
 
 			// Мы не обновляем здесь состояние синков, потому что это происходит внутри обслуживающих их потоков
 			const uint desired_fps = atomic_load(&stream->desired_fps);
@@ -250,12 +273,8 @@ void us_stream_loop(us_stream_s *stream) {
 				goto close;
 			}
 			_stream_check_suicide(stream);
-			if (stream->slowdown && !_stream_has_any_clients_cached(stream)) {
+			if (idle) {
 				usleep(100 * 1000);
-				slowdown_count = (slowdown_count + 1) % 10;
-				if (slowdown_count > 0) {
-					continue;
-				}
 			}
 		}
 
